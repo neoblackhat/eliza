@@ -1,0 +1,8 @@
+# .elizaignore — rule suppressions with mandatory reason.
+# Format: RULE-ID <path-glob> — <reason (>=5 chars)>
+# Paths are relative to repo root; globs use fnmatch (supports `*`, `?`, `**/`).
+
+ELIZA-002  legacy/sync_client.py — legacy module, migrated to async in Q3
+ELIZA-009  scripts/**/*.py — CLI scripts print to stdout intentionally
+ELIZA-018  src/batch/process.py — sequential processing required by rate limit
+ELIZA-026  src/legacy/**.py — legacy variable names kept for API compat

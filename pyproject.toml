@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eliza-linter"
+version = "1.0.0"
+description = "AST Linter for AI-Agent-Generated Python"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+eliza = "eliza.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["eliza*"]

@@ -1,0 +1,17 @@
+// .rules — overrides and custom rules. JSON with // comments.
+{
+  "overrides": {
+    "ELIZA-009": { "severity": "INFO" },
+    "ELIZA-018": { "enabled": false },
+    "ELIZA-026": {
+      "severity": "WARN",
+      "message": "Short variable name in function scope (team convention: >=4 chars)"
+    }
+  },
+  "custom": {
+    "TEAM-001": {
+      "severity": "ERROR",
+      "description": "Direct `httpx.get` in service layer — use `self.client` with pooling"
+    }
+  }
+}

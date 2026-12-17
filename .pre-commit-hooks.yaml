@@ -1,0 +1,15 @@
+- id: eliza
+  name: ELIZA AST Linter
+  description: Static analyzer for AI-agent-generated Python code
+  entry: eliza
+  language: python
+  types: [python]
+  require_serial: true
+
+- id: eliza-fix
+  name: ELIZA AST Linter (with autofix)
+  description: Apply safe ELIZA autofixes (ELIZA-010, ELIZA-014) and lint
+  entry: eliza --fix
+  language: python
+  types: [python]
+  require_serial: true
