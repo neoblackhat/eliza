@@ -1,15 +1,16 @@
-
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Set
 
 from baseline import Baseline, filter_by_baseline
 from config import (
+    IgnoreFile,
+    RulesFile,
     load_elizaignore,
     load_pyproject_config,
     load_rules_file,
@@ -19,29 +20,37 @@ from report import render
 from visitor import Issue, SeniorElizaVisitor
 
 EXCLUDE_DIRS = {
-    ".venv", "venv", ".git", "__pycache__", "build", "dist",
-    "node_modules", ".mypy_cache", ".pytest_cache",
+    ".venv",
+    "venv",
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
 }
 
 
-def _should_skip_path(path: Path, linter_name: str, extra_excludes: Set[str], include_tests: bool = False) -> bool:
+def _should_skip_path(
+    path: Path, linter_name: str, extra_excludes: set[str], include_tests: bool = False
+) -> bool:
     if path.name == linter_name:
         return True
     if not include_tests and (
-        path.name.startswith("test_")
-        or "tests" in path.parts
-        or "test" in path.parts
+        path.name.startswith("test_") or "tests" in path.parts or "test" in path.parts
     ):
         return True
     all_excludes = EXCLUDE_DIRS | extra_excludes
-    if any(part in all_excludes for part in path.parts):
-        return True
-    return False
+    return bool(any(part in all_excludes for part in path.parts))
 
 
-def _is_ignored_inline(source_lines: List[str], lineno: int, rule_id: str) -> bool:
+def _is_ignored_inline(source_lines: list[str], lineno: int, rule_id: str) -> bool:
     import re
-    pat = re.compile(r"#\s*eliza:\s*ignore\[([A-Z]+-\d+)\]\s*(?:---|—|--|-|:)\s*(.{5,})")
+
+    pat = re.compile(
+        r"#\s*eliza:\s*ignore\[([A-Z]+-\d+)\]\s*(?:---|—|--|-|:)\s*(.{5,})"
+    )
     for idx in (lineno - 1, lineno - 2):
         if 0 <= idx < len(source_lines):
             m = pat.search(source_lines[idx])
@@ -52,21 +61,32 @@ def _is_ignored_inline(source_lines: List[str], lineno: int, rule_id: str) -> bo
 
 def check_file(
     path: Path,
-    ignored_rules: Set[str],
+    ignored_rules: set[str],
     rules_severity: dict,
     rules_file,
     ignore_file,
     check_all: bool = False,
-) -> List[Issue]:
+) -> list[Issue]:
     try:
         source = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        return [Issue(str(path), 1, "ELIZA-000", f"File is not valid UTF-8: {exc}", "ERROR")]
+        return [
+            Issue(str(path), 1, "ELIZA-000", f"File is not valid UTF-8: {exc}", "ERROR")
+        ]
     try:
         import ast
+
         tree = ast.parse(source, filename=str(path))
     except SyntaxError as exc:
-        return [Issue(str(path), exc.lineno or 1, "ELIZA-000", f"SyntaxError: {exc.msg}", "ERROR")]
+        return [
+            Issue(
+                str(path),
+                exc.lineno or 1,
+                "ELIZA-000",
+                f"SyntaxError: {exc.msg}",
+                "ERROR",
+            )
+        ]
 
     source_lines = source.splitlines()
     visitor = SeniorElizaVisitor(str(path), source_lines, rules_severity=rules_severity)
@@ -77,12 +97,10 @@ def check_file(
     visitor.visit(tree)
 
     rel = str(path)
-    try:
+    with contextlib.suppress(ValueError):
         rel = str(path.resolve().relative_to(Path.cwd().resolve()))
-    except ValueError:
-        pass
 
-    results: List[Issue] = []
+    results: list[Issue] = []
     for issue in visitor.issues:
         if not check_all:
             if issue.rule in ignored_rules:
@@ -115,14 +133,16 @@ def detect_git_base_ref() -> str:
     return "origin/main"
 
 
-def get_git_diff_files(base_ref: str) -> List[Path]:
+def get_git_diff_files(base_ref: str) -> list[Path]:
     # three-dot: diff against merge-base (correct on PRs with stale branches)
     cmd = ["git", "diff", "--name-only", "--diff-filter=ACMR", f"{base_ref}...HEAD"]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         res = subprocess.run(
             ["git", "diff", "--name-only", "--diff-filter=ACMR", "HEAD"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if res.returncode != 0:
             print(f"git diff failed: {res.stderr.strip()}", file=sys.stderr)
@@ -142,32 +162,53 @@ def print_rules_catalog(rules_file) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="ELIZA AST Linter for AI Agents")
     parser.add_argument("paths", nargs="*", help="Files or directories to check")
-    parser.add_argument("-a", "--all", action="store_true",
-                        help="Include tests, ignore suppressions, treat warnings as errors")
-    parser.add_argument("--diff", action="store_true", help="Check only files changed in git diff")
-    parser.add_argument("--base-ref", default="AUTO",
-                        help="Base ref for --diff (default: AUTO)")
-    parser.add_argument("--format", choices=["auto", "text", "json", "github", "gitlab"],
-                        default="auto")
+    parser.add_argument(
+        "-a",
+        "--all",
+        action="store_true",
+        help="Include tests, ignore suppressions, treat warnings as errors",
+    )
+    parser.add_argument(
+        "--diff", action="store_true", help="Check only files changed in git diff"
+    )
+    parser.add_argument(
+        "--base-ref", default="AUTO", help="Base ref for --diff (default: AUTO)"
+    )
+    parser.add_argument(
+        "--format", choices=["auto", "text", "json", "github", "gitlab"], default="auto"
+    )
     parser.add_argument("--report-file", type=Path)
     parser.add_argument("--strict", action="store_true", help="Fail on warnings too")
-    parser.add_argument("--ignore", default="", help="Comma-separated rule IDs to ignore")
+    parser.add_argument(
+        "--ignore", default="", help="Comma-separated rule IDs to ignore"
+    )
     parser.add_argument("--exclude", default="", help="Comma-separated dirs to exclude")
     parser.add_argument("--list-rules", action="store_true")
-    parser.add_argument("--verbose", action="store_true",
-                        help="Show INFO-level rules")
-    parser.add_argument("--baseline", type=Path,
-                        help="Baseline file: suppress issues already present")
-    parser.add_argument("--update-baseline", action="store_true",
-                        help="Write current issues to --baseline file")
-    parser.add_argument("--baseline-strict", action="store_true",
-                        help="Show issues even if in baseline (audit mode)")
-    parser.add_argument("--fix", action="store_true",
-                        help="Apply safe autofixes (ELIZA-010, ELIZA-014)")
-    parser.add_argument("--fix-dry-run", action="store_true",
-                        help="Show fixes without applying")
-    parser.add_argument("--no-ignore-files", action="store_true",
-                        help="Do not read .elizaignore / .rules from cwd")
+    parser.add_argument("--verbose", action="store_true", help="Show INFO-level rules")
+    parser.add_argument(
+        "--baseline", type=Path, help="Baseline file: suppress issues already present"
+    )
+    parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="Write current issues to --baseline file",
+    )
+    parser.add_argument(
+        "--baseline-strict",
+        action="store_true",
+        help="Show issues even if in baseline (audit mode)",
+    )
+    parser.add_argument(
+        "--fix", action="store_true", help="Apply safe autofixes (ELIZA-010, ELIZA-014)"
+    )
+    parser.add_argument(
+        "--fix-dry-run", action="store_true", help="Show fixes without applying"
+    )
+    parser.add_argument(
+        "--no-ignore-files",
+        action="store_true",
+        help="Do not read .elizaignore / .rules from cwd",
+    )
 
     args = parser.parse_args()
 
@@ -190,7 +231,6 @@ def main() -> None:
         sys.exit(0)
 
     if args.no_ignore_files:
-        from .config import IgnoreFile, RulesFile
         ignore_file = IgnoreFile()
         rules_file = RulesFile()
 
@@ -199,10 +239,10 @@ def main() -> None:
     for rid in rules_file.all_rule_ids():
         rules_severity[rid] = rules_file.severity_of(rid)
 
-    ignored_rules: Set[str] = set(config.get("ignore", []))
+    ignored_rules: set[str] = set(config.get("ignore", []))
     if args.ignore:
         ignored_rules.update(r.strip() for r in args.ignore.split(",") if r.strip())
-    extra_excludes: Set[str] = set(config.get("exclude", []))
+    extra_excludes: set[str] = set(config.get("exclude", []))
     if args.exclude:
         extra_excludes.update(d.strip() for d in args.exclude.split(",") if d.strip())
 
@@ -213,7 +253,7 @@ def main() -> None:
     out_format = detect_ci_format() if args.format == "auto" else args.format
     linter_name = Path(__file__).name
 
-    raw_targets: List[Path] = []
+    raw_targets: list[Path] = []
     if args.diff:
         base_ref = detect_git_base_ref() if args.base_ref == "AUTO" else args.base_ref
         raw_targets = get_git_diff_files(base_ref)
@@ -232,10 +272,14 @@ def main() -> None:
 
     explicit_files = {Path(p).resolve() for p in args.paths if Path(p).is_file()}
     targets = [
-        p for p in raw_targets
-        if p.is_file() and (
+        p
+        for p in raw_targets
+        if p.is_file()
+        and (
             p.resolve() in explicit_files
-            or not _should_skip_path(p, linter_name, extra_excludes, include_tests=args.all)
+            or not _should_skip_path(
+                p, linter_name, extra_excludes, include_tests=args.all
+            )
         )
     ]
 
@@ -248,7 +292,7 @@ def main() -> None:
             sys.exit(0)
         targets = [p for p in targets if p.is_file()]
 
-    all_issues: List[Issue] = []
+    all_issues: list[Issue] = []
     for file_path in targets:
         all_issues.extend(
             check_file(
@@ -267,8 +311,10 @@ def main() -> None:
     if args.update_baseline and args.baseline:
         baseline.files = current_counts
         baseline.save(args.baseline)
-        print(f"Baseline updated: {args.baseline} "
-              f"({sum(sum(c.values()) for c in current_counts.values())} issues)")
+        print(
+            f"Baseline updated: {args.baseline} "
+            f"({sum(sum(c.values()) for c in current_counts.values())} issues)"
+        )
         sys.exit(0)
 
     if args.baseline and not args.baseline_strict:
@@ -284,10 +330,17 @@ def main() -> None:
         diff = fresh.diff(current_counts)
         if diff:
             print("# baseline diff:", file=sys.stderr)
-            for f, rules in diff.items():
-                for r, (o, n) in rules.items():
-                    arrow = "✅" if n < o else ("❌" if n > o else "⏸")
-                    print(f"#   {f}: {r}: {o} → {n} {arrow}", file=sys.stderr)
+            for filepath, rules in diff.items():
+                for rule_id, (old_cnt, new_cnt) in rules.items():
+                    arrow = (
+                        "✅"
+                        if new_cnt < old_cnt
+                        else ("❌" if new_cnt > old_cnt else "⏸")
+                    )
+                    print(
+                        f"#   {filepath}: {rule_id}: {old_cnt} → {new_cnt} {arrow}",
+                        file=sys.stderr,
+                    )
 
     rendered = render(all_issues, out_format, args.strict)
     if args.report_file:

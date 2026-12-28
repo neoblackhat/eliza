@@ -1,11 +1,10 @@
-
 from __future__ import annotations
 
 import ast
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
 
 from visitor import SeniorElizaVisitor
 
@@ -19,7 +18,7 @@ class Fix:
     new: str
 
 
-def _apply_fix_010(line: str) -> Optional[str]:
+def _apply_fix_010(line: str) -> str | None:
     m = re.match(r"^(\s*)except\s*:\s*(#.*)?$", line)
     if m:
         indent, comment = m.group(1), m.group(2) or ""
@@ -27,10 +26,11 @@ def _apply_fix_010(line: str) -> Optional[str]:
     return None
 
 
-def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix]]:
+def _apply_fix_014_ast(path: Path, source: str) -> tuple[str | None, list[Fix]]:
     """Insert encoding="utf-8" into synchronous single-line text-mode open() calls."""
     try:
         tree = ast.parse(source, filename=str(path))
+    # eliza: ignore[ELIZA-004] — skip files with syntax errors during autofix
     except SyntaxError:
         return None, []
 
@@ -40,7 +40,7 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
             end_lineno = getattr(node, "end_lineno", node.lineno)
             async_lines.update(range(node.lineno, end_lineno + 1))
 
-    edits_by_line: dict[int, List[tuple[int, int]]] = {}
+    edits_by_line: dict[int, list[tuple[int, int]]] = {}
 
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -60,7 +60,7 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
             continue
 
         mode = "r"
-        mode_node: Optional[ast.expr] = node.args[1] if len(node.args) >= 2 else None
+        mode_node: ast.expr | None = node.args[1] if len(node.args) >= 2 else None
         for kw in node.keywords:
             if kw.arg == "mode":
                 mode_node = kw.value
@@ -76,7 +76,7 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
         return None, []
 
     lines = source.splitlines(keepends=True)
-    fix_records: List[Fix] = []
+    fix_records: list[Fix] = []
 
     for lineno in sorted(edits_by_line.keys()):
         old_line = lines[lineno - 1]
@@ -87,7 +87,7 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
             if open_paren == -1 or not call_str.endswith(")"):
                 continue
 
-            inner = call_str[open_paren + 1:-1].strip()
+            inner = call_str[open_paren + 1 : -1].strip()
             if inner.endswith(","):
                 new_inner = f'{inner} encoding="utf-8"'
             elif inner:
@@ -95,14 +95,20 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
             else:
                 new_inner = 'encoding="utf-8"'
 
-            new_call_bytes = f"{call_str[:open_paren + 1]}{new_inner})".encode("utf-8")
+            new_call_bytes = f"{call_str[:open_paren + 1]}{new_inner})".encode()
             line_bytes = line_bytes[:start_col] + new_call_bytes + line_bytes[end_col:]
 
         new_line = line_bytes.decode("utf-8")
         if new_line != old_line:
             lines[lineno - 1] = new_line
             fix_records.append(
-                Fix(str(path), lineno, "ELIZA-014", old_line.rstrip("\r\n"), new_line.rstrip("\r\n"))
+                Fix(
+                    str(path),
+                    lineno,
+                    "ELIZA-014",
+                    old_line.rstrip("\r\n"),
+                    new_line.rstrip("\r\n"),
+                )
             )
 
     if not fix_records:
@@ -111,14 +117,14 @@ def _apply_fix_014_ast(path: Path, source: str) -> tuple[Optional[str], List[Fix
     return "".join(lines), fix_records
 
 
-
-
-def apply_fixes(targets: List[Path], dry_run: bool) -> List[Fix]:
-    fixes: List[Fix] = []
+def apply_fixes(targets: list[Path], dry_run: bool) -> list[Fix]:
+    fixes: list[Fix] = []
     for path in targets:
         try:
             text = path.read_text(encoding="utf-8")
-        except Exception:
+            # eliza: ignore[ELIZA-004] — skip unreadable files with warning
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"warning: skipping {path}: {exc}", file=sys.stderr)
             continue
 
         # ELIZA-010: line-based (safe, no AST needed)
@@ -126,6 +132,7 @@ def apply_fixes(targets: List[Path], dry_run: bool) -> List[Fix]:
         try:
             tree = ast.parse(text, filename=str(path))
             visitor.visit(tree)
+        # eliza: ignore[ELIZA-004] — skip files with syntax errors during autofix
         except SyntaxError:
             continue
 
@@ -152,7 +159,6 @@ def apply_fixes(targets: List[Path], dry_run: bool) -> List[Fix]:
             fixes.extend(fix_014_records)
             text = new_text
             changed = True
-
 
         if changed and not dry_run:
             path.write_text(text, encoding="utf-8")

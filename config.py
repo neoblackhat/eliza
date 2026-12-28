@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import fnmatch
@@ -6,7 +5,6 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 try:
     import tomllib  # Python 3.11+
@@ -22,17 +20,17 @@ from rules import RULES_CATALOG
 @dataclass(frozen=True)
 class IgnoreEntry:
     rule: str
-    path_glob: str          # relative to repo root, fnmatch-style
+    path_glob: str  # relative to repo root, fnmatch-style
     reason: str
-    line: int               # line number in .elizaignore, for diagnostics
+    line: int  # line number in .elizaignore, for diagnostics
 
 
 @dataclass
 class IgnoreFile:
-    entries: List[IgnoreEntry] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    entries: list[IgnoreEntry] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
-    def matches(self, rule: str, file_path: str) -> Optional[IgnoreEntry]:
+    def matches(self, rule: str, file_path: str) -> IgnoreEntry | None:
         """Return the first matching entry, or None.
 
         `file_path` is normalized with forward slashes and made relative
@@ -44,18 +42,16 @@ class IgnoreFile:
                 continue
             if fnmatch.fnmatch(norm, e.path_glob):
                 return e
-            # also match if the glob matches any suffix (e.g. `src/foo.py` vs `**/foo.py`)
+            # also match if the glob matches any suffix
             if fnmatch.fnmatch(norm, f"**/{e.path_glob}"):
                 return e
         return None
 
 
-_IGNORE_LINE = re.compile(
-r"^\s*([A-Z]+-\d+)\s+(\S+)\s+(?:---|—|--|-|:)?\s*(.+?)\s*$"
-)
+_IGNORE_LINE = re.compile(r"^\s*([A-Z]+-\d+)\s+(\S+)\s+(?:---|—|--|-|:)?\s*(.+?)\s*$")
 
 
-def load_elizaignore(root: Optional[Path] = None) -> IgnoreFile:
+def load_elizaignore(root: Path | None = None) -> IgnoreFile:
     """Parse `.elizaignore` from `root` (default: cwd). Missing file → empty."""
     root = root or Path.cwd()
     path = root / ".elizaignore"
@@ -85,7 +81,9 @@ def load_elizaignore(root: Optional[Path] = None) -> IgnoreFile:
                 f"(need at least 5 chars); entry ignored"
             )
             continue
-        result.entries.append(IgnoreEntry(rule=rule, path_glob=glob, reason=reason, line=i))
+        result.entries.append(
+            IgnoreEntry(rule=rule, path_glob=glob, reason=reason, line=i)
+        )
     return result
 
 
@@ -94,16 +92,18 @@ def load_elizaignore(root: Optional[Path] = None) -> IgnoreFile:
 # ---------------------------------------------------------------------------
 @dataclass
 class RuleOverride:
-    severity: Optional[str] = None          # ERROR/WARN/INFO
-    enabled: Optional[bool] = None          # false → force-ignore globally
-    message: Optional[str] = None
+    severity: str | None = None  # ERROR/WARN/INFO
+    enabled: bool | None = None  # false → force-ignore globally
+    message: str | None = None
 
 
 @dataclass
 class RulesFile:
-    overrides: Dict[str, RuleOverride] = field(default_factory=dict)
-    custom: Dict[str, Tuple[str, str]] = field(default_factory=dict)  # id -> (sev, desc)
-    warnings: List[str] = field(default_factory=list)
+    overrides: dict[str, RuleOverride] = field(default_factory=dict)
+    custom: dict[str, tuple[str, str]] = field(
+        default_factory=dict
+    )  # id -> (sev, desc)
+    warnings: list[str] = field(default_factory=list)
 
     def severity_of(self, rule_id: str) -> str:
         if rule_id in self.custom:
@@ -123,7 +123,7 @@ class RulesFile:
         ov = self.overrides.get(rule_id)
         return bool(ov and ov.enabled is False)
 
-    def all_rule_ids(self) -> Set[str]:
+    def all_rule_ids(self) -> set[str]:
         return set(RULES_CATALOG) | set(self.custom)
 
 
@@ -132,7 +132,7 @@ _VALID_SEV = {"ERROR", "WARN", "INFO"}
 
 def _strip_json_comments(text: str) -> str:
     # remove // line comments (outside strings) — simple state machine
-    out: List[str] = []
+    out: list[str] = []
     in_str = False
     esc = False
     i = 0
@@ -162,7 +162,7 @@ def _strip_json_comments(text: str) -> str:
     return "".join(out)
 
 
-def load_rules_file(root: Optional[Path] = None) -> RulesFile:
+def load_rules_file(root: Path | None = None) -> RulesFile:
     """Parse `.rules` from `root` (default: cwd). Missing file → empty."""
     root = root or Path.cwd()
     path = root / ".rules"
@@ -172,7 +172,8 @@ def load_rules_file(root: Optional[Path] = None) -> RulesFile:
     try:
         raw = path.read_text(encoding="utf-8")
         data = json.loads(_strip_json_comments(raw))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError) as exc:
+
         result.warnings.append(f".rules: cannot parse JSON: {exc}")
         return result
 
@@ -185,7 +186,9 @@ def load_rules_file(root: Optional[Path] = None) -> RulesFile:
                 )
                 continue
             if not isinstance(spec, dict):
-                result.warnings.append(f".rules: override for `{rule_id}` must be an object")
+                result.warnings.append(
+                    f".rules: override for `{rule_id}` must be an object"
+                )
                 continue
             sev = spec.get("severity")
             if sev is not None and sev not in _VALID_SEV:
@@ -201,31 +204,44 @@ def load_rules_file(root: Optional[Path] = None) -> RulesFile:
                 enabled = None
             msg = spec.get("message")
             if msg is not None and not isinstance(msg, str):
-                result.warnings.append(f".rules: `message` for `{rule_id}` must be a string")
+                result.warnings.append(
+                    f".rules: `message` for `{rule_id}` must be a string"
+                )
                 msg = None
-            result.overrides[rule_id] = RuleOverride(severity=sev, enabled=enabled, message=msg)
+            result.overrides[rule_id] = RuleOverride(
+                severity=sev, enabled=enabled, message=msg
+            )
 
     custom = data.get("custom", {})
     if isinstance(custom, dict):
         for rule_id, spec in custom.items():
             if not re.match(r"^[A-Z]+-\d+$", rule_id):
-                result.warnings.append(f".rules: custom rule id `{rule_id}` must match [A-Z]+-\\d+")
+                result.warnings.append(
+                    f".rules: custom rule id `{rule_id}` must match [A-Z]+-\\d+"
+                )
                 continue
             if rule_id in RULES_CATALOG:
                 result.warnings.append(
-                    f".rules: custom rule `{rule_id}` collides with built-in; use `overrides`"
+                    f".rules: custom rule `{rule_id}`"
+                    f"collides with built-in; use `overrides`"
                 )
                 continue
             if not isinstance(spec, dict):
-                result.warnings.append(f".rules: custom rule `{rule_id}` must be an object")
+                result.warnings.append(
+                    f".rules: custom rule `{rule_id}` must be an object"
+                )
                 continue
             sev = spec.get("severity", "WARN")
             desc = spec.get("description")
             if sev not in _VALID_SEV:
-                result.warnings.append(f".rules: custom `{rule_id}` has invalid severity `{sev}`")
+                result.warnings.append(
+                    f".rules: custom `{rule_id}` has invalid severity `{sev}`"
+                )
                 continue
             if not isinstance(desc, str) or len(desc) < 5:
-                result.warnings.append(f".rules: custom `{rule_id}` needs `description` (>=5 chars)")
+                result.warnings.append(
+                    f".rules: custom `{rule_id}` needs `description` (>=5 chars)"
+                )
                 continue
             result.custom[rule_id] = (sev, desc)
 
@@ -235,7 +251,7 @@ def load_rules_file(root: Optional[Path] = None) -> RulesFile:
 # ---------------------------------------------------------------------------
 # pyproject.toml
 # ---------------------------------------------------------------------------
-def load_pyproject_config(root: Optional[Path] = None) -> dict:
+def load_pyproject_config(root: Path | None = None) -> dict:
     root = root or Path.cwd()
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
@@ -245,5 +261,6 @@ def load_pyproject_config(root: Optional[Path] = None) -> dict:
     try:
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         return data.get("tool", {}).get("eliza", {})
-    except Exception:
+    except (OSError, tomllib.TOMLDecodeError, ValueError):
+
         return {}

@@ -7,12 +7,45 @@ name = "eliza-linter"
 version = "1.0.0"
 description = "AST Linter for AI-Agent-Generated Python"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = []
+dependencies = ["ruff (>=0.17.8,<0.18.0)", "mypy (>=2.5.0,<3.0.0)", "black (>=26.12.0,<27.0.0)", "invoke (>=3.0.3,<4.0.0)", "pytest (>=9.2.0,<10.0.0)"]
 
 [project.scripts]
 eliza = "eliza.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["eliza*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+
+[tool.black]
+line-length = 88
+
+[tool.mypy]
+python_version = "3.11"
+explicit_package_bases = true
+ignore_missing_imports = true
+mypy_path = "."
+exclude = ["^__main__\\.py$"]
+
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "SIM", "BLE", "S", "UP"]
+ignore = [
+    "E501",
+    "S101",
+    "S603",
+    "S607",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"] # модификация sys.path до импорта тестируемых модулей
+"report.py" = ["S324"] # md5 используется только как fingerprint для GitLab Code Quality, не для криптографии
